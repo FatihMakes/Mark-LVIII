@@ -4,6 +4,7 @@ Split out of ui.py in Mark LVII; behaviour unchanged."""
 from __future__ import annotations
 
 import json
+import html
 import math
 import os
 import platform
@@ -783,6 +784,127 @@ class SafetyOverlay(_HudOverlay):
         super().hideEvent(event)
 
 
+class StartupSystemsOverlay(_HudOverlay):
+    """Read-only startup readiness report."""
+
+    refresh_requested = pyqtSignal()
+    _OW = 520
+    _OH = 460
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self._OW, self._OH)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            StartupSystemsOverlay {{
+                background: rgba(0, 10, 14, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 0px;
+            }}
+        """)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+
+        title = QLabel("◈  SYSTEM READINESS")
+        title.setFont(hud_font(12, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(title)
+
+        self._summary = QLabel("Checking available systems…")
+        self._summary.setWordWrap(True)
+        self._summary.setFont(hud_font(9, QFont.Weight.Bold))
+        self._summary.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._summary)
+
+        note = QLabel(
+            "Read-only preflight. It does not launch services, access cameras, "
+            "or change permissions."
+        )
+        note.setWordWrap(True)
+        note.setFont(hud_font(8))
+        note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(note)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER};")
+        lay.addWidget(sep)
+
+        self._rows_box = QWidget()
+        self._rows_box.setStyleSheet("background: transparent;")
+        self._rows_layout = QVBoxLayout(self._rows_box)
+        self._rows_layout.setContentsMargins(0, 0, 4, 0)
+        self._rows_layout.setSpacing(8)
+        self._rows_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidget(self._rows_box)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }" + scroll_css()
+        )
+        scroll.viewport().setStyleSheet("background: transparent;")
+        lay.addWidget(scroll, stretch=1)
+
+        actions = QHBoxLayout()
+        refresh = QPushButton("REFRESH")
+        close = QPushButton("CLOSE")
+        for button in (refresh, close):
+            button.setFixedHeight(30)
+            button.setFont(hud_font(8, QFont.Weight.Bold))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+            """)
+        refresh.clicked.connect(self.refresh_requested.emit)
+        close.clicked.connect(self.hide)
+        actions.addWidget(refresh)
+        actions.addWidget(close)
+        lay.addLayout(actions)
+
+    def set_busy(self) -> None:
+        self._summary.setText("Checking available systems…")
+
+    def set_report(self, rows: list[dict[str, str]]) -> None:
+        from core.startup_health import summary
+
+        state, detail = summary(rows)
+        colour = C.GREEN if state == "READY" else C.ACC
+        self._summary.setText(detail)
+        self._summary.setStyleSheet(f"color: {colour}; background: transparent;")
+
+        while self._rows_layout.count() > 1:
+            item = self._rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        for row in rows:
+            block = QWidget()
+            block.setStyleSheet("background: transparent;")
+            block_layout = QVBoxLayout(block)
+            block_layout.setContentsMargins(2, 0, 2, 0)
+            block_layout.setSpacing(2)
+            heading = QLabel(f"{row.get('name', 'SYSTEM')}  ·  {row.get('state', 'UNKNOWN')}")
+            heading.setFont(hud_font(8, QFont.Weight.Bold))
+            state = row.get("state", "")
+            heading_colour = C.GREEN if state == "READY" else C.ACC if state in (
+                "LIMITED", "CHECK AT USE", "DEFAULT FALLBACK", "EMPTY"
+            ) else C.RED
+            heading.setStyleSheet(f"color: {heading_colour}; background: transparent;")
+            detail = QLabel(row.get("detail", ""))
+            detail.setWordWrap(True)
+            detail.setFont(hud_font(8))
+            detail.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            block_layout.addWidget(heading)
+            block_layout.addWidget(detail)
+            self._rows_layout.insertWidget(self._rows_layout.count() - 1, block)
+
+
 class ConfirmBanner(_HudOverlay):
     """The gate in front of an action that cannot be taken back.
 
@@ -1349,7 +1471,7 @@ class MemoryOverlay(_HudOverlay):
         before = self.geometry()
         self._clear_layout()
 
-        from memory.memory_manager import all_entries_for_ui
+        from memory.memory_manager import all_entries_for_ui, pending_memory_proposals
 
         hdr = QLabel("🧠  WHAT JARVIS REMEMBERS")
         hdr.setFont(hud_font(12, QFont.Weight.Bold))
@@ -1361,6 +1483,83 @@ class MemoryOverlay(_HudOverlay):
         self._lay.addWidget(sep)
 
         rows = all_entries_for_ui()
+        proposals = pending_memory_proposals()
+
+        if proposals:
+            review_hdr = QLabel(f"REVIEW MEMORY SUGGESTIONS · {len(proposals)}")
+            review_hdr.setFont(hud_font(8, QFont.Weight.Bold))
+            review_hdr.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+            self._lay.addWidget(review_hdr)
+            review_note = QLabel(
+                "Suggestions are not saved unless you approve them. "
+                "Dismiss anything that is wrong or no longer useful."
+            )
+            review_note.setWordWrap(True)
+            review_note.setFont(hud_font(7))
+            review_note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            self._lay.addWidget(review_note)
+
+            proposal_rows = QWidget()
+            proposal_rows.setStyleSheet("background: transparent;")
+            proposal_lay = QVBoxLayout(proposal_rows)
+            proposal_lay.setContentsMargins(5, 5, 5, 5)
+            proposal_lay.setSpacing(6)
+            for proposal in proposals:
+                box = QFrame()
+                box.setStyleSheet(
+                    f"QFrame {{ background: rgba(0,0,0,90); "
+                    f"border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+                )
+                box_lay = QVBoxLayout(box)
+                box_lay.setContentsMargins(8, 6, 8, 6)
+                box_lay.setSpacing(4)
+                text = QLabel(
+                    f"{proposal.get('category', 'notes')} / {proposal.get('key', '')}: "
+                    f"{proposal.get('value', '')}"
+                )
+                text.setTextFormat(Qt.TextFormat.PlainText)
+                text.setWordWrap(True)
+                text.setFont(hud_font(8, QFont.Weight.Bold))
+                text.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+                box_lay.addWidget(text)
+                evidence = QLabel(
+                    f"Evidence: {proposal.get('evidence', '')}\n"
+                    f"Why: {proposal.get('reason', '')}"
+                )
+                evidence.setTextFormat(Qt.TextFormat.PlainText)
+                evidence.setWordWrap(True)
+                evidence.setFont(hud_font(7))
+                evidence.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+                box_lay.addWidget(evidence)
+                actions = QHBoxLayout()
+                actions.addStretch(1)
+                for label, accepted, color in (
+                    ("SAVE TO MEMORY", True, C.GREEN),
+                    ("DISMISS", False, C.TEXT_MED),
+                ):
+                    btn = QPushButton(label)
+                    btn.setFixedHeight(24)
+                    btn.setFont(hud_font(7, QFont.Weight.Bold))
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.setStyleSheet(
+                        f"QPushButton {{ background: transparent; color: {color}; "
+                        f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 7px; }}"
+                    )
+                    btn.clicked.connect(
+                        lambda _=False, pid=proposal.get("id", ""), ok=accepted:
+                        self._resolve_proposal(pid, ok)
+                    )
+                    actions.addWidget(btn)
+                box_lay.addLayout(actions)
+                proposal_lay.addWidget(box)
+            proposal_scroll = QScrollArea()
+            proposal_scroll.setWidgetResizable(True)
+            proposal_scroll.setFixedHeight(min(150, 88 * len(proposals)))
+            proposal_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            proposal_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
+                                          + scroll_css())
+            proposal_scroll.setWidget(proposal_rows)
+            self._lay.addWidget(proposal_scroll)
 
         cap = QLabel(f"{len(rows)} stored facts — newest first. "
                      f"Nothing here is sent anywhere; it lives in "
@@ -1378,7 +1577,7 @@ class MemoryOverlay(_HudOverlay):
         else:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setFixedHeight(min(420, 34 * len(rows) + 10))
+            scroll.setFixedHeight(min(260 if proposals else 420, 34 * len(rows) + 10))
             scroll.setStyleSheet(
                 f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; "
                 f"background: transparent; }}"
@@ -1390,14 +1589,21 @@ class MemoryOverlay(_HudOverlay):
 
             for r in rows:
                 line = QHBoxLayout(); line.setSpacing(6)
-                txt = QLabel(f"<b>{r['key'].replace('_', ' ')}</b> "
-                             f"<span style='color:{C.TEXT_MED}'>— {r['value']}</span>")
+                txt = QLabel(
+                    f"<b>{html.escape(r['key'].replace('_', ' '))}</b> "
+                    f"<span style='color:{C.TEXT_MED}'>— {html.escape(r['value'])}</span>"
+                )
                 txt.setWordWrap(True)
                 txt.setFont(hud_font(8))
                 txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
                 line.addWidget(txt, 1)
 
-                meta = QLabel(f"{r['category'][:4]} · {r['updated'] or '—'}")
+                source = {"session_explicit": "AUTO", "approved_suggestion": "APPROVED"}
+                provenance = source.get(r.get("source", ""), "")
+                meta = QLabel(
+                    f"{r['category'][:4]} · {provenance} · {r['updated'] or '—'}"
+                    if provenance else f"{r['category'][:4]} · {r['updated'] or '—'}"
+                )
                 meta.setFont(hud_font(7))
                 meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
                 line.addWidget(meta)
@@ -1449,6 +1655,12 @@ class MemoryOverlay(_HudOverlay):
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
+        QTimer.singleShot(0, self._rebuild)
+
+    def _resolve_proposal(self, proposal_id: str, approve: bool) -> None:
+        from memory.memory_manager import resolve_memory_proposal
+        if not resolve_memory_proposal(proposal_id, approve):
+            return
         QTimer.singleShot(0, self._rebuild)
 
 
