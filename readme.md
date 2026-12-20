@@ -187,6 +187,8 @@ you.
 | 🌀 Arc Core | A new centrepiece — bearing scale, turning rings, CPU and memory arcs, radar sweep, a voice line that follows the real audio |
 | 🎨 Appearance Panel | Centre, colour, background, motion, glow, glass, parallax, scanlines and which panels show — applied live |
 | 🧰 System Readiness | Open SYSTEMS for a background startup check of AI configuration, audio, vision, memory, OS controls and installed apps — no services or permissions are enabled automatically |
+| 🛡️ Safety Center | One-click microphone mute plus rolling audit filters for all events, alerts, and coding-agent activity |
+| 🧑‍💻 Coding Activity Audit | Coding jobs and changed file names appear in the one-hour Safety Center history; progress and validation remain visible in the HUD |
 | 🧩 Academy Plugins, Unchanged | The plugin file that runs in Torvis loads here as it is — plugins come with the [FatihMakes Academy](https://whop.com/fatihmakes/products/fatihmakes-academy/) |
 | 🔒 Face Lock & PIN | A plugin can lock the computer until it has seen you; your own PIN, kept only as a hash, unlocks it another way |
 | 🌦️ Real Weather | Numbers from MET Norway for any place, instead of a search page |

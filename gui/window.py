@@ -3171,6 +3171,7 @@ class MainWindow(QMainWindow):
 
     def _open_safety_panel(self):
         ov = SafetyOverlay(parent=self.centralWidget())
+        ov.mute_microphone_requested.connect(lambda: self._set_muted(True))
         ov.refresh()
         self._centre_overlay(ov)
         self._safety_overlay = ov

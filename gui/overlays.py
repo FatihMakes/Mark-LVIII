@@ -28,7 +28,7 @@ from PyQt6.QtGui import (
     QPen, QPixmap, QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsScene, QGraphicsView, QGraphicsPixmapItem,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
@@ -669,6 +669,7 @@ class _HudOverlay(QWidget):
 class SafetyOverlay(_HudOverlay):
     """Live privacy and safety audit for the main HUD."""
 
+    mute_microphone_requested = pyqtSignal()
     _OW = 520
     _OH = 460
 
@@ -698,10 +699,49 @@ class SafetyOverlay(_HudOverlay):
         self._privacy.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         lay.addWidget(self._privacy)
 
+        self._mute_mic = QPushButton("MUTE MICROPHONE")
+        self._mute_mic.setFixedHeight(30)
+        self._mute_mic.setFont(hud_font(8, QFont.Weight.Bold))
+        self._mute_mic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mute_mic.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.RED};
+                border: 1px solid {C.RED}; border-radius: 3px; }}
+            QPushButton:hover {{ background: rgba(255, 51, 85, 32); }}
+            QPushButton:disabled {{ color: {C.GREEN}; border-color: {C.GREEN}; }}
+        """)
+        self._mute_mic.clicked.connect(self.mute_microphone_requested.emit)
+        lay.addWidget(self._mute_mic)
+
         self._summary = QLabel()
         self._summary.setFont(hud_font(8))
         self._summary.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(self._summary)
+
+        self._filter = "all"
+        filters = QHBoxLayout()
+        filters.setSpacing(6)
+        filters.addWidget(QLabel("VIEW"))
+        self._filter_group = QButtonGroup(self)
+        self._filter_group.setExclusive(True)
+        for label, value in (("ALL", "all"), ("ALERTS", "alerts"), ("CODER", "coder")):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setChecked(value == self._filter)
+            button.setFont(hud_font(7, QFont.Weight.Bold))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_DIM};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 3px 8px; }}
+                QPushButton:checked {{ color: {C.PRI}; border-color: {C.PRI}; }}
+                QPushButton:hover {{ color: {C.TEXT}; }}
+            """)
+            self._filter_group.addButton(button)
+            button.clicked.connect(
+                lambda _checked=False, selected=value: self._set_filter(selected)
+            )
+            filters.addWidget(button)
+        filters.addStretch()
+        lay.addLayout(filters)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -754,16 +794,25 @@ class SafetyOverlay(_HudOverlay):
             f"LOCK {privacy['lock']}"
         )
         self._privacy.setText(labels)
+        mic_muted = privacy["microphone"] == "MUTED"
+        self._mute_mic.setEnabled(not mic_muted)
+        self._mute_mic.setText("MICROPHONE MUTED" if mic_muted else "MUTE MICROPHONE")
         summary = safety.event_summary()
         expiry = "No events to expire" if not summary["count"] else (
             f"Oldest entry expires in {summary['expires_in']}s"
         )
+        events = safety.snapshot_events(200)
+        if self._filter == "alerts":
+            events = [event for event in events if event["level"] in ("WARN", "ERROR")]
+        elif self._filter == "coder":
+            events = [event for event in events if event["category"] == "CODER"]
         self._summary.setText(
-            f"{summary['count']} events · {summary['warnings']} warnings/errors · {expiry}"
+            f"{summary['count']} events · {summary['warnings']} alerts · "
+            f"{len(events)} shown · {expiry}"
         )
 
         rows = []
-        for event in safety.snapshot_events(100):
+        for event in events:
             stamp = datetime.fromtimestamp(float(event["time"])).strftime("%Y-%m-%d %H:%M:%S")
             details = event.get("details") or {}
             detail_text = " · ".join(f"{key}={value}" for key, value in details.items())
@@ -773,6 +822,10 @@ class SafetyOverlay(_HudOverlay):
                 + (f"\n    {detail_text}" if detail_text else "")
             )
         self._events.setPlainText("\n".join(rows) if rows else "No safety events recorded.")
+
+    def _set_filter(self, value: str) -> None:
+        self._filter = value if value in ("all", "alerts", "coder") else "all"
+        self.refresh()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
