@@ -669,7 +669,7 @@ class SafetyOverlay(_HudOverlay):
     """Live privacy and safety audit for the main HUD."""
 
     _OW = 520
-    _OH = 430
+    _OH = 460
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -697,12 +697,17 @@ class SafetyOverlay(_HudOverlay):
         self._privacy.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
         lay.addWidget(self._privacy)
 
+        self._summary = QLabel()
+        self._summary.setFont(hud_font(8))
+        self._summary.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(self._summary)
+
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER};")
         lay.addWidget(sep)
 
-        sub = QLabel("RECENT SAFETY EVENTS")
+        sub = QLabel("AUDIT HISTORY · ROLLING ONE-HOUR WINDOW")
         sub.setFont(hud_font(8, QFont.Weight.Bold))
         sub.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(sub)
@@ -720,6 +725,9 @@ class SafetyOverlay(_HudOverlay):
             }}
         """ + scroll_css())
         lay.addWidget(self._events, 1)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(2000)
+        self._refresh_timer.timeout.connect(self.refresh)
 
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
@@ -745,15 +753,34 @@ class SafetyOverlay(_HudOverlay):
             f"LOCK {privacy['lock']}"
         )
         self._privacy.setText(labels)
+        summary = safety.event_summary()
+        expiry = "No events to expire" if not summary["count"] else (
+            f"Oldest entry expires in {summary['expires_in']}s"
+        )
+        self._summary.setText(
+            f"{summary['count']} events · {summary['warnings']} warnings/errors · {expiry}"
+        )
 
         rows = []
-        for event in safety.snapshot_events(50):
-            stamp = datetime.fromtimestamp(float(event["time"])).strftime("%H:%M:%S")
+        for event in safety.snapshot_events(100):
+            stamp = datetime.fromtimestamp(float(event["time"])).strftime("%Y-%m-%d %H:%M:%S")
+            details = event.get("details") or {}
+            detail_text = " · ".join(f"{key}={value}" for key, value in details.items())
             rows.append(
                 f"[{stamp}] {event['level']} / {event['category']}  "
                 f"{event['message']}"
+                + (f"\n    {detail_text}" if detail_text else "")
             )
         self._events.setPlainText("\n".join(rows) if rows else "No safety events recorded.")
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.refresh()
+        self._refresh_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._refresh_timer.stop()
+        super().hideEvent(event)
 
 
 class ConfirmBanner(_HudOverlay):

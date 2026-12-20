@@ -1651,14 +1651,30 @@ class JarvisLive:
                     self._vision_last_time = _now
                     angle     = args.get("angle", "screen").lower()
                     user_text = args.get("text", "What do you see?")
+                    from core import safety
                     if angle == "camera":
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_camera)
+                        safety.set_privacy("camera", "CAPTURING")
+                        try:
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_camera)
+                        except Exception:
+                            safety.set_privacy("camera", "OFF")
+                            raise
                         self.ui.start_camera_stream()
                         self._vision_cam_active = True
+                        safety.record("VISION", "Camera frame captured", details={
+                            "bytes": len(img_b), "mime_type": mime_t,
+                        })
                         print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
                         _stall = "camera"
                     else:
-                        img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
+                        safety.set_privacy("screen", "CAPTURING")
+                        try:
+                            img_b, mime_t = await loop.run_in_executor(None, _capture_screen)
+                            safety.record("VISION", "Screen frame captured", details={
+                                "bytes": len(img_b), "mime_type": mime_t,
+                            })
+                        finally:
+                            safety.set_privacy("screen", "OFF")
                         print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
                         _stall = "screen"
                     self._pending_vision = (img_b, mime_t, user_text, angle)
