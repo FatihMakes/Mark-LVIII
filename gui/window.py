@@ -75,12 +75,14 @@ from gui.overlays import (
     AudioDeviceOverlay,
     ClipboardPanel,
     ConfirmBanner,
+    SafetyOverlay,
     CustomizeOverlay,
     MemoryOverlay,
     PluginManagerOverlay,
     PluginSettingsOverlay,
     RemoteKeyOverlay,
     SetupOverlay,
+    StartupSystemsOverlay,
 )
 from gui.providers_panel import (
     ProvidersOverlay,
@@ -121,10 +123,16 @@ class MainWindow(QMainWindow):
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
+    _systems_sig    = pyqtSignal(object)  # startup health report
 
     def __init__(self, face_path: str):
         super().__init__()
         self._face_path = face_path
+        self._boot_state = "CHECKING"
+        self._boot_report: list[dict[str, str]] = []
+        self._boot_report_logged = False
+        self._systems_scan_running = False
+        self._systems_overlay = None
 
         # Load customization from config
         _cfg = _read_full_config()
@@ -163,6 +171,7 @@ class MainWindow(QMainWindow):
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
+        self._safety_overlay: SafetyOverlay | None = None
 
         # Mark 58: the window's ground is painted (gui/look.HudRoot) and
         # every panel on it is transparent, so the whole window is one scene.
@@ -413,6 +422,7 @@ class MainWindow(QMainWindow):
         self._log_sig.connect(self._log.append_log)
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
+        self._systems_sig.connect(self._show_systems_report)
         self._codejob_sig.connect(self._show_code_job)
         self._reconfig_sig.connect(self._show_setup)
         self._camera_sig.connect(self._show_camera_frame)
@@ -479,11 +489,17 @@ class MainWindow(QMainWindow):
 
     # --- Live camera stream in HUD area ------------------------------------
     def _on_cam_stream(self, start: bool) -> None:
+        try:
+            from core import safety
+            safety.set_privacy("camera", "LIVE" if start else "OFF")
+        except Exception:
+            pass
         if start:
             self._hud_cam_stack.setCurrentIndex(1)
         else:
             self._hud_cam_stack.setCurrentIndex(0)
             self._cam_live_lbl.clear()
+        self._refresh_status_strip()
 
     def _on_cam_frame(self, data: bytes) -> None:
         px = QPixmap()
@@ -1335,9 +1351,21 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_status_strip"):
             return
         mic = ("MIC · MUTED", "MUTED_C") if self._muted else ("MIC · LIVE", "GREEN")
+        try:
+            from core import safety
+            safety.set_privacy("microphone", "MUTED" if self._muted else "LIVE")
+            privacy = safety.snapshot_privacy()
+            cam = privacy["camera"]
+            lock = privacy["lock"]
+        except Exception:
+            cam, lock = "OFF", "UNLOCKED"
         self._status_strip.set_items([
             (f"ENGINE · {getattr(self, '_engine_label', 'GEMINI LIVE')}", "GREEN"),
             mic,
+            (f"CAM · {cam}", "GREEN" if cam == "OFF" else "ACC2"),
+            (f"LOCK · {lock}", "GREEN" if lock == "UNLOCKED" else "RED"),
+            (f"BOOT · {getattr(self, '_boot_state', 'CHECKING')}",
+             "GREEN" if getattr(self, "_boot_state", "CHECKING") == "READY" else "ACC2"),
             (f"PROTOCOL · {APP_PROTOCOL}", "PRI"),
         ])
 
@@ -1632,7 +1660,7 @@ class MainWindow(QMainWindow):
         cmd.set_side("right", 7)
         self._cmd_panel = cmd
         self._drop_zone = FileDropZone()
-        self._drop_zone.file_selected.connect(self._on_file_selected)
+        self._drop_zone.files_selected.connect(self._on_files_selected)
         cmd.body.addWidget(self._drop_zone)
 
         self._file_hint = QLabel("No file loaded")
@@ -2382,9 +2410,15 @@ class MainWindow(QMainWindow):
         b = dock.add_button(DockButton("chip", "MEMORY"))
         b.setToolTip("What the assistant remembers")
         b.clicked.connect(self._open_memory_panel)
+        b = dock.add_button(DockButton("lock", "SAFETY"))
+        b.setToolTip("Privacy and safety audit")
+        b.clicked.connect(self._open_safety_panel)
         self._fs_btn = dock.add_button(DockButton("expand", "SCREEN"))
         self._fs_btn.setToolTip("Fullscreen  [F11]")
         self._fs_btn.clicked.connect(self._toggle_fullscreen)
+        b = dock.add_button(DockButton("system", "SYSTEMS"))
+        b.setToolTip("Startup readiness and available systems")
+        b.clicked.connect(self._open_systems_panel)
         dock.finish()
         self._status_strip = dock
         dock.set_right("F4 MUTE  ·  F11 FULLSCREEN  ·  ESC INTERRUPT")
@@ -2442,8 +2476,54 @@ class MainWindow(QMainWindow):
                 if panel.isVisible():
                     panel.start_reveal(180 + i * 120)
                     i += 1
+            self._refresh_systems_report()
         except Exception as e:
             print(f"[HUD] start-up build skipped: {e}")
+
+    def _refresh_systems_report(self) -> None:
+        if self._systems_scan_running:
+            return
+        self._systems_scan_running = True
+        if self._systems_overlay is not None:
+            self._systems_overlay.set_busy()
+
+        def check():
+            try:
+                from core.startup_health import collect
+                rows = collect()
+            except Exception as exc:
+                print(f"[JARVIS] Startup readiness check failed: {exc}")
+                rows = [{"name": "STARTUP CHECK", "state": "CHECK FAILED",
+                         "detail": f"Readiness report could not be collected ({type(exc).__name__})."}]
+            self._systems_sig.emit(rows)
+
+        threading.Thread(target=check, daemon=True, name="startup-readiness").start()
+
+    def _show_systems_report(self, rows: list[dict[str, str]]) -> None:
+        self._systems_scan_running = False
+        self._boot_report = rows
+        from core.startup_health import summary
+        self._boot_state, detail = summary(rows)
+        self._refresh_status_strip()
+        if self._systems_overlay is not None:
+            self._systems_overlay.set_report(rows)
+        if not self._boot_report_logged:
+            self._log_sig.emit(f"SYS: Startup check complete — {detail} Open SYSTEMS for details.")
+            self._boot_report_logged = True
+
+    def _open_systems_panel(self) -> None:
+        if self._systems_overlay is None:
+            self._systems_overlay = StartupSystemsOverlay(self.centralWidget())
+            self._systems_overlay.refresh_requested.connect(self._refresh_systems_report)
+        if self._boot_report:
+            self._systems_overlay.set_report(self._boot_report)
+        else:
+            self._systems_overlay.set_busy()
+        self._systems_overlay.show()
+        self._centre_overlay(self._systems_overlay)
+        self._systems_overlay.raise_()
+        if not self._boot_report:
+            self._refresh_systems_report()
 
     def _on_look_changed(self, key: str) -> None:
         self._fit_side_columns()
@@ -2498,38 +2578,62 @@ class MainWindow(QMainWindow):
             self._log.append_log(f"ERR: Colour not saved — {e}")
         self._on_look_changed("accent")
 
-    def _on_file_selected(self, path: str):
-        self._current_file = path
-        p    = Path(path)
-        cat  = _file_category(p)
+    def _on_files_selected(self, paths: list):
+        if not paths:
+            self._current_file = None
+            self._file_hint.setText("No file loaded")
+            return
+
+        folders = [path for path in paths if Path(path).is_dir()]
+        primary = folders[0] if folders else paths[0]
+        self._current_file = primary
+        p = Path(primary)
+        cat = _file_category(p)
         icon, _ = _FILE_ICONS.get(cat, _FILE_ICONS["unknown"])
+
         if cat == "folder":
             n = self._drop_zone._folder_files
+            extra = len(paths) - 1
+            suffix = f"  ·  {extra} attached input{'s' if extra != 1 else ''}" if extra else ""
             self._file_hint.setText(
-                f"{icon}  {p.name}  ·  {n} files  ·  Tell {self._assistant_name} "
-                f"what to change in it")
-            self._log.append_log(f"FOLDER: {p.name} ({n} files) loaded")
+                f"{icon}  {p.name}  ·  {n} files{suffix}  ·  Tell "
+                f"{self._assistant_name} what to change in it")
+            self._log.append_log(
+                f"FOLDER: {p.name} ({n} files, {len(paths)} inputs) loaded")
             if self.on_text_command:
                 msg = (
-                    f"[FOLDER_UPLOADED] path={path} | name={p.name} | files={n} | "
-                    f"Briefly tell the user the project folder '{p.name}' is loaded "
-                    f"and that you can improve, fix or extend it with the coding "
-                    f"model — ask what they want changed. When they say, call "
+                    f"[FOLDER_UPLOADED] path={primary} | name={p.name} | files={n} | "
+                    f"attached_inputs={len(paths)} | Briefly tell the user the "
+                    f"project folder '{p.name}' and selected references are loaded, "
+                    f"and ask what they want changed. Supported text and image "
+                    f"references can guide the coding agent. When they say, call "
                     f"dev_agent with mode='improve' and their request as the "
                     f"description."
                 )
                 threading.Thread(target=self.on_text_command, args=(msg,),
                                  daemon=True).start()
             return
-        size = _fmt_size(p.stat().st_size)
-        self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
-        self._log.append_log(f"FILE: {p.name} ({size}) loaded")
+
+        details = []
+        for raw in paths[:20]:
+            item = Path(raw)
+            if item.is_dir():
+                details.append(f"{item.name} (folder)")
+                continue
+            try:
+                details.append(f"{item.name} ({_fmt_size(item.stat().st_size)})")
+            except OSError:
+                details.append(item.name)
+        self._file_hint.setText(
+            f"{icon}  {p.name}  ·  {len(paths)} inputs  ·  Tell "
+            f"{self._assistant_name} what to do with them")
+        self._log.append_log(f"FILES: {', '.join(details)} loaded")
         if self.on_text_command:
             msg = (
-                f"[FILE_UPLOADED] path={path} | name={p.name} | "
-                f"type={p.suffix.lstrip('.')} | size={size} | "
-                f"Briefly tell the user you can see the file '{p.name}' "
-                f"({size}) has been uploaded and ask what they'd like to do with it."
+                f"[FILES_UPLOADED] inputs={'; '.join(details)} | "
+                f"Briefly tell the user the selected items are loaded; supported "
+                f"text and image references can guide the coding agent, and ask "
+                f"what they would like built or changed."
             )
             threading.Thread(target=self.on_text_command, args=(msg,), daemon=True).start()
 
@@ -2978,7 +3082,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "SafetyOverlay", "StartupSystemsOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3088,6 +3193,13 @@ class MainWindow(QMainWindow):
         self._centre_overlay(ov)
         self._memory_overlay = ov
 
+    def _open_safety_panel(self):
+        ov = SafetyOverlay(parent=self.centralWidget())
+        ov.mute_microphone_requested.connect(lambda: self._set_muted(True))
+        ov.refresh()
+        self._centre_overlay(ov)
+        self._safety_overlay = ov
+
     # ── Irreversible-action confirmation ─────────────────────────────────────
 
     def _show_confirm_banner(self, title: str, detail: str):
@@ -3173,6 +3285,13 @@ class MainWindow(QMainWindow):
         if muted == self._muted:
             return
         self._muted = muted
+        try:
+            from core import safety
+            safety.set_privacy("microphone", "MUTED" if muted else "LIVE")
+            safety.record("MIC", "Microphone muted" if muted else "Microphone active",
+                          "WARN" if muted else "INFO")
+        except Exception:
+            pass
         self.hud.muted = muted
         self._style_mute_btn()
         if muted:

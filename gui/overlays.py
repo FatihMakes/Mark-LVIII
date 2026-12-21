@@ -4,6 +4,7 @@ Split out of ui.py in Mark LVII; behaviour unchanged."""
 from __future__ import annotations
 
 import json
+import html
 import math
 import os
 import platform
@@ -27,7 +28,7 @@ from PyQt6.QtGui import (
     QPen, QPixmap, QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsScene, QGraphicsView, QGraphicsPixmapItem,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
@@ -665,6 +666,298 @@ class _HudOverlay(QWidget):
         super().closeEvent(e)
 
 
+class SafetyOverlay(_HudOverlay):
+    """Live privacy and safety audit for the main HUD."""
+
+    mute_microphone_requested = pyqtSignal()
+    _OW = 520
+    _OH = 460
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self._OW, self._OH)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            SafetyOverlay {{
+                background: rgba(0, 10, 14, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 0px;
+            }}
+        """)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+
+        title = QLabel("◈  SAFETY CENTER")
+        title.setFont(hud_font(12, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(title)
+
+        self._privacy = QLabel()
+        self._privacy.setFont(hud_font(9, QFont.Weight.Bold))
+        self._privacy.setWordWrap(True)
+        self._privacy.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._privacy)
+
+        self._mute_mic = QPushButton("MUTE MICROPHONE")
+        self._mute_mic.setFixedHeight(30)
+        self._mute_mic.setFont(hud_font(8, QFont.Weight.Bold))
+        self._mute_mic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mute_mic.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.RED};
+                border: 1px solid {C.RED}; border-radius: 3px; }}
+            QPushButton:hover {{ background: rgba(255, 51, 85, 32); }}
+            QPushButton:disabled {{ color: {C.GREEN}; border-color: {C.GREEN}; }}
+        """)
+        self._mute_mic.clicked.connect(self.mute_microphone_requested.emit)
+        lay.addWidget(self._mute_mic)
+
+        self._summary = QLabel()
+        self._summary.setFont(hud_font(8))
+        self._summary.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(self._summary)
+
+        self._filter = "all"
+        filters = QHBoxLayout()
+        filters.setSpacing(6)
+        filters.addWidget(QLabel("VIEW"))
+        self._filter_group = QButtonGroup(self)
+        self._filter_group.setExclusive(True)
+        for label, value in (("ALL", "all"), ("ALERTS", "alerts"), ("CODER", "coder")):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setChecked(value == self._filter)
+            button.setFont(hud_font(7, QFont.Weight.Bold))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_DIM};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; padding: 3px 8px; }}
+                QPushButton:checked {{ color: {C.PRI}; border-color: {C.PRI}; }}
+                QPushButton:hover {{ color: {C.TEXT}; }}
+            """)
+            self._filter_group.addButton(button)
+            button.clicked.connect(
+                lambda _checked=False, selected=value: self._set_filter(selected)
+            )
+            filters.addWidget(button)
+        filters.addStretch()
+        lay.addLayout(filters)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER};")
+        lay.addWidget(sep)
+
+        sub = QLabel("AUDIT HISTORY · ROLLING ONE-HOUR WINDOW")
+        sub.setFont(hud_font(8, QFont.Weight.Bold))
+        sub.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(sub)
+
+        self._events = QTextEdit()
+        self._events.setReadOnly(True)
+        self._events.setFrameShape(QFrame.Shape.NoFrame)
+        self._events.setFont(hud_font(8))
+        self._events.setStyleSheet(f"""
+            QTextEdit {{
+                background: rgba(0, 0, 0, 100);
+                color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER};
+                padding: 8px;
+            }}
+        """ + scroll_css())
+        lay.addWidget(self._events, 1)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(2000)
+        self._refresh_timer.timeout.connect(self.refresh)
+
+        close = QPushButton("CLOSE")
+        close.setFixedHeight(30)
+        close.setFont(hud_font(8, QFont.Weight.Bold))
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 3px; }}
+            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+        """)
+        close.clicked.connect(self.hide)
+        lay.addWidget(close)
+
+    def refresh(self) -> None:
+        from datetime import datetime
+        from core import safety
+
+        privacy = safety.snapshot_privacy()
+        labels = (
+            f"MIC {privacy['microphone']}   "
+            f"CAMERA {privacy['camera']}   "
+            f"SCREEN {privacy['screen']}   "
+            f"LOCK {privacy['lock']}"
+        )
+        self._privacy.setText(labels)
+        mic_muted = privacy["microphone"] == "MUTED"
+        self._mute_mic.setEnabled(not mic_muted)
+        self._mute_mic.setText("MICROPHONE MUTED" if mic_muted else "MUTE MICROPHONE")
+        summary = safety.event_summary()
+        expiry = "No events to expire" if not summary["count"] else (
+            f"Oldest entry expires in {summary['expires_in']}s"
+        )
+        events = safety.snapshot_events(200)
+        if self._filter == "alerts":
+            events = [event for event in events if event["level"] in ("WARN", "ERROR")]
+        elif self._filter == "coder":
+            events = [event for event in events if event["category"] == "CODER"]
+        self._summary.setText(
+            f"{summary['count']} events · {summary['warnings']} alerts · "
+            f"{len(events)} shown · {expiry}"
+        )
+
+        rows = []
+        for event in events:
+            stamp = datetime.fromtimestamp(float(event["time"])).strftime("%Y-%m-%d %H:%M:%S")
+            details = event.get("details") or {}
+            detail_text = " · ".join(f"{key}={value}" for key, value in details.items())
+            rows.append(
+                f"[{stamp}] {event['level']} / {event['category']}  "
+                f"{event['message']}"
+                + (f"\n    {detail_text}" if detail_text else "")
+            )
+        self._events.setPlainText("\n".join(rows) if rows else "No safety events recorded.")
+
+    def _set_filter(self, value: str) -> None:
+        self._filter = value if value in ("all", "alerts", "coder") else "all"
+        self.refresh()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.refresh()
+        self._refresh_timer.start()
+
+    def hideEvent(self, event) -> None:
+        self._refresh_timer.stop()
+        super().hideEvent(event)
+
+
+class StartupSystemsOverlay(_HudOverlay):
+    """Read-only startup readiness report."""
+
+    refresh_requested = pyqtSignal()
+    _OW = 520
+    _OH = 460
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self._OW, self._OH)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            StartupSystemsOverlay {{
+                background: rgba(0, 10, 14, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 0px;
+            }}
+        """)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(8)
+
+        title = QLabel("◈  SYSTEM READINESS")
+        title.setFont(hud_font(12, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(title)
+
+        self._summary = QLabel("Checking available systems…")
+        self._summary.setWordWrap(True)
+        self._summary.setFont(hud_font(9, QFont.Weight.Bold))
+        self._summary.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        lay.addWidget(self._summary)
+
+        note = QLabel(
+            "Read-only preflight. It does not launch services, access cameras, "
+            "or change permissions."
+        )
+        note.setWordWrap(True)
+        note.setFont(hud_font(8))
+        note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(note)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER};")
+        lay.addWidget(sep)
+
+        self._rows_box = QWidget()
+        self._rows_box.setStyleSheet("background: transparent;")
+        self._rows_layout = QVBoxLayout(self._rows_box)
+        self._rows_layout.setContentsMargins(0, 0, 4, 0)
+        self._rows_layout.setSpacing(8)
+        self._rows_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidget(self._rows_box)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }" + scroll_css()
+        )
+        scroll.viewport().setStyleSheet("background: transparent;")
+        lay.addWidget(scroll, stretch=1)
+
+        actions = QHBoxLayout()
+        refresh = QPushButton("REFRESH")
+        close = QPushButton("CLOSE")
+        for button in (refresh, close):
+            button.setFixedHeight(30)
+            button.setFont(hud_font(8, QFont.Weight.Bold))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                    border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+            """)
+        refresh.clicked.connect(self.refresh_requested.emit)
+        close.clicked.connect(self.hide)
+        actions.addWidget(refresh)
+        actions.addWidget(close)
+        lay.addLayout(actions)
+
+    def set_busy(self) -> None:
+        self._summary.setText("Checking available systems…")
+
+    def set_report(self, rows: list[dict[str, str]]) -> None:
+        from core.startup_health import summary
+
+        state, detail = summary(rows)
+        colour = C.GREEN if state == "READY" else C.ACC
+        self._summary.setText(detail)
+        self._summary.setStyleSheet(f"color: {colour}; background: transparent;")
+
+        while self._rows_layout.count() > 1:
+            item = self._rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        for row in rows:
+            block = QWidget()
+            block.setStyleSheet("background: transparent;")
+            block_layout = QVBoxLayout(block)
+            block_layout.setContentsMargins(2, 0, 2, 0)
+            block_layout.setSpacing(2)
+            heading = QLabel(f"{row.get('name', 'SYSTEM')}  ·  {row.get('state', 'UNKNOWN')}")
+            heading.setFont(hud_font(8, QFont.Weight.Bold))
+            state = row.get("state", "")
+            heading_colour = C.GREEN if state == "READY" else C.ACC if state in (
+                "LIMITED", "CHECK AT USE", "DEFAULT FALLBACK", "EMPTY"
+            ) else C.RED
+            heading.setStyleSheet(f"color: {heading_colour}; background: transparent;")
+            detail = QLabel(row.get("detail", ""))
+            detail.setWordWrap(True)
+            detail.setFont(hud_font(8))
+            detail.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            block_layout.addWidget(heading)
+            block_layout.addWidget(detail)
+            self._rows_layout.insertWidget(self._rows_layout.count() - 1, block)
+
+
 class ConfirmBanner(_HudOverlay):
     """The gate in front of an action that cannot be taken back.
 
@@ -694,9 +987,14 @@ class ConfirmBanner(_HudOverlay):
         lay.setContentsMargins(20, 16, 20, 16)
         lay.setSpacing(8)
 
-        hdr = QLabel("⚠  CONFIRM")
+        text = f"{title} {detail}".lower()
+        high_risk = any(word in text for word in (
+            "delete", "erase", "shutdown", "restart", "wifi", "network",
+            "close all", "send", "upload", "format", "unlock",
+        ))
+        hdr = QLabel("◈  HIGH-RISK CONFIRMATION" if high_risk else "◈  CONFIRMATION")
         hdr.setFont(hud_font(11, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.ACC}; background: transparent;")
+        hdr.setStyleSheet(f"color: {C.RED if high_risk else C.ACC}; background: transparent;")
         lay.addWidget(hdr)
 
         ttl = QLabel(title)
@@ -714,17 +1012,25 @@ class ConfirmBanner(_HudOverlay):
 
         row = QHBoxLayout(); row.setSpacing(8)
 
-        yes = QPushButton("▸  CONFIRM")
+        yes = QPushButton("PRESS AND HOLD TO CONFIRM")
         yes.setFixedHeight(32)
         yes.setFont(hud_font(9, QFont.Weight.Bold))
         yes.setCursor(Qt.CursorShape.PointingHandCursor)
         yes.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.ACC};
-                border: 1px solid {C.ACC}; border-radius: 3px; }}
-            QPushButton:hover {{ background: rgba(255,107,0,40); }}
+            QPushButton {{ background: transparent; color: {C.RED if high_risk else C.ACC};
+                border: 1px solid {C.RED if high_risk else C.ACC}; border-radius: 3px; }}
+            QPushButton:hover {{ background: rgba(255,55,55,35); }}
         """)
-        yes.clicked.connect(lambda: self.answered.emit(True))
+        yes.pressed.connect(self._start_hold)
+        yes.released.connect(self._cancel_hold)
         row.addWidget(yes)
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(50)
+        self._hold_timer.timeout.connect(self._hold_tick)
+        self._hold_progress = 0.0
+        self._yes = yes
+        self._hold_ms = 1200.0
+        self._hold_fired = False
 
         no = QPushButton("CANCEL")
         no.setFixedHeight(32)
@@ -743,6 +1049,26 @@ class ConfirmBanner(_HudOverlay):
         # safe answer wins.
         no.setDefault(True)
         no.setFocus()
+
+    def _start_hold(self) -> None:
+        self._hold_progress = 0.0
+        self._hold_fired = False
+        self._hold_timer.start()
+
+    def _cancel_hold(self) -> None:
+        if self._hold_timer.isActive():
+            self._hold_timer.stop()
+            self._hold_progress = 0.0
+            self._yes.setText("PRESS AND HOLD TO CONFIRM")
+
+    def _hold_tick(self) -> None:
+        self._hold_progress += 50.0
+        ratio = min(1.0, self._hold_progress / self._hold_ms)
+        self._yes.setText(f"HOLDING  {int(ratio * 100):3d}%")
+        if ratio >= 1.0 and not self._hold_fired:
+            self._hold_fired = True
+            self._hold_timer.stop()
+            self.answered.emit(True)
 
 
 class AudioDeviceOverlay(_HudOverlay):
@@ -1198,7 +1524,7 @@ class MemoryOverlay(_HudOverlay):
         before = self.geometry()
         self._clear_layout()
 
-        from memory.memory_manager import all_entries_for_ui
+        from memory.memory_manager import all_entries_for_ui, pending_memory_proposals
 
         hdr = QLabel("🧠  WHAT JARVIS REMEMBERS")
         hdr.setFont(hud_font(12, QFont.Weight.Bold))
@@ -1210,6 +1536,83 @@ class MemoryOverlay(_HudOverlay):
         self._lay.addWidget(sep)
 
         rows = all_entries_for_ui()
+        proposals = pending_memory_proposals()
+
+        if proposals:
+            review_hdr = QLabel(f"REVIEW MEMORY SUGGESTIONS · {len(proposals)}")
+            review_hdr.setFont(hud_font(8, QFont.Weight.Bold))
+            review_hdr.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+            self._lay.addWidget(review_hdr)
+            review_note = QLabel(
+                "Suggestions are not saved unless you approve them. "
+                "Dismiss anything that is wrong or no longer useful."
+            )
+            review_note.setWordWrap(True)
+            review_note.setFont(hud_font(7))
+            review_note.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            self._lay.addWidget(review_note)
+
+            proposal_rows = QWidget()
+            proposal_rows.setStyleSheet("background: transparent;")
+            proposal_lay = QVBoxLayout(proposal_rows)
+            proposal_lay.setContentsMargins(5, 5, 5, 5)
+            proposal_lay.setSpacing(6)
+            for proposal in proposals:
+                box = QFrame()
+                box.setStyleSheet(
+                    f"QFrame {{ background: rgba(0,0,0,90); "
+                    f"border: 1px solid {C.BORDER}; border-radius: 3px; }}"
+                )
+                box_lay = QVBoxLayout(box)
+                box_lay.setContentsMargins(8, 6, 8, 6)
+                box_lay.setSpacing(4)
+                text = QLabel(
+                    f"{proposal.get('category', 'notes')} / {proposal.get('key', '')}: "
+                    f"{proposal.get('value', '')}"
+                )
+                text.setTextFormat(Qt.TextFormat.PlainText)
+                text.setWordWrap(True)
+                text.setFont(hud_font(8, QFont.Weight.Bold))
+                text.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+                box_lay.addWidget(text)
+                evidence = QLabel(
+                    f"Evidence: {proposal.get('evidence', '')}\n"
+                    f"Why: {proposal.get('reason', '')}"
+                )
+                evidence.setTextFormat(Qt.TextFormat.PlainText)
+                evidence.setWordWrap(True)
+                evidence.setFont(hud_font(7))
+                evidence.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+                box_lay.addWidget(evidence)
+                actions = QHBoxLayout()
+                actions.addStretch(1)
+                for label, accepted, color in (
+                    ("SAVE TO MEMORY", True, C.GREEN),
+                    ("DISMISS", False, C.TEXT_MED),
+                ):
+                    btn = QPushButton(label)
+                    btn.setFixedHeight(24)
+                    btn.setFont(hud_font(7, QFont.Weight.Bold))
+                    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn.setStyleSheet(
+                        f"QPushButton {{ background: transparent; color: {color}; "
+                        f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 7px; }}"
+                    )
+                    btn.clicked.connect(
+                        lambda _=False, pid=proposal.get("id", ""), ok=accepted:
+                        self._resolve_proposal(pid, ok)
+                    )
+                    actions.addWidget(btn)
+                box_lay.addLayout(actions)
+                proposal_lay.addWidget(box)
+            proposal_scroll = QScrollArea()
+            proposal_scroll.setWidgetResizable(True)
+            proposal_scroll.setFixedHeight(min(150, 88 * len(proposals)))
+            proposal_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            proposal_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
+                                          + scroll_css())
+            proposal_scroll.setWidget(proposal_rows)
+            self._lay.addWidget(proposal_scroll)
 
         cap = QLabel(f"{len(rows)} stored facts — newest first. "
                      f"Nothing here is sent anywhere; it lives in "
@@ -1227,7 +1630,7 @@ class MemoryOverlay(_HudOverlay):
         else:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setFixedHeight(min(420, 34 * len(rows) + 10))
+            scroll.setFixedHeight(min(260 if proposals else 420, 34 * len(rows) + 10))
             scroll.setStyleSheet(
                 f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; "
                 f"background: transparent; }}"
@@ -1239,14 +1642,21 @@ class MemoryOverlay(_HudOverlay):
 
             for r in rows:
                 line = QHBoxLayout(); line.setSpacing(6)
-                txt = QLabel(f"<b>{r['key'].replace('_', ' ')}</b> "
-                             f"<span style='color:{C.TEXT_MED}'>— {r['value']}</span>")
+                txt = QLabel(
+                    f"<b>{html.escape(r['key'].replace('_', ' '))}</b> "
+                    f"<span style='color:{C.TEXT_MED}'>— {html.escape(r['value'])}</span>"
+                )
                 txt.setWordWrap(True)
                 txt.setFont(hud_font(8))
                 txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
                 line.addWidget(txt, 1)
 
-                meta = QLabel(f"{r['category'][:4]} · {r['updated'] or '—'}")
+                source = {"session_explicit": "AUTO", "approved_suggestion": "APPROVED"}
+                provenance = source.get(r.get("source", ""), "")
+                meta = QLabel(
+                    f"{r['category'][:4]} · {provenance} · {r['updated'] or '—'}"
+                    if provenance else f"{r['category'][:4]} · {r['updated'] or '—'}"
+                )
                 meta.setFont(hud_font(7))
                 meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
                 line.addWidget(meta)
@@ -1298,6 +1708,12 @@ class MemoryOverlay(_HudOverlay):
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
+        QTimer.singleShot(0, self._rebuild)
+
+    def _resolve_proposal(self, proposal_id: str, approve: bool) -> None:
+        from memory.memory_manager import resolve_memory_proposal
+        if not resolve_memory_proposal(proposal_id, approve):
+            return
         QTimer.singleShot(0, self._rebuild)
 
 
