@@ -303,7 +303,7 @@ class TaskEngine:
                  f"same assistant the user talks to, doing a longer piece of work while the "
                  f"conversation carries on. The user will read or hear the result when you finish.",
                  "", f"[YOUR ROLE: {profile.title}]", profile.instructions.strip(), _WORKER_RULES,
-                 f"[NOW] {(ctx.get('now') or datetime.now()).strftime('%A %d %B %Y, %H:%M')} "
+                 f"[NOW] {(ctx.get('now') or datetime.now()).strftime('%A %d %B %Y, %I:%M %p')} "
                  f"(the user's local time)"]
         if ctx.get("user_name"):
             lines.append(f"[USER] Call the user {ctx['user_name']}.")
@@ -469,8 +469,8 @@ class TaskEngine:
         stamp = time.strftime("%Y-%m-%d", time.localtime(now))
         path = self.reports_dir / f"{stamp}-{_slug(task['title'])}-{task['id']}.md"
         minutes = task["used"]["seconds"] / 60
-        started = time.strftime("%Y-%m-%d %H:%M", time.localtime(task.get("started") or task["created"]))
-        finished = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
+        started = time.strftime("%Y-%m-%d %I:%M %p", time.localtime(task.get("started") or task["created"]))
+        finished = time.strftime("%Y-%m-%d %I:%M %p", time.localtime(now))
         notes = self.store.workdir(task["id"]) / "notes.md"
         parts = [f"# {task['title']}", "",
                  f"> {task['agent']} · {started} → {finished} · {task['used']['rounds']} rounds · "

@@ -418,7 +418,7 @@ class RoutineEngine:
     def prompt_text(self, r: dict) -> str:
         dt = self.local_dt(self._clock())
         return (f"[ROUTINE '{r['name']}' — set up by the user earlier; nobody asked just now]\n"
-                f"It is {dt.strftime('%A %d %B %Y, %H:%M')} for the user.\n"
+                f"It is {dt.strftime('%A %d %B %Y, %I:%M %p')} for the user.\n"
                 f"{r['text']}\n"
                 "Do it now. Speak to the user in their own language, and use your tools if the "
                 "instruction needs them. Keep it brief unless it asks for detail.")

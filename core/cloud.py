@@ -608,7 +608,7 @@ def weather_today(city: str) -> dict:
 def brief_fallback(now: datetime, facts: dict, news: dict) -> str:
     """The briefing without a model: numbers, times and headlines, no prose —
     so it needs no language, and the phone still gets it when the quota is gone."""
-    lines = [f"☀️ {now:%d.%m.%Y %H:%M}"]
+    lines = [f"☀️ {now:%d.%m.%Y %I:%M %p}"]
     w = facts.get("weather")
     if w:
         lines.append(f"🌤 {w['place']}: {w.get('now_c')}°C · {w.get('min_c')}–{w.get('max_c')}°C"
@@ -943,7 +943,7 @@ def build_system_prompt(decls: list) -> str:
             "ADDRESS: Address the user with the ordinary respectful form for a superior in the "
             "language you are writing in.")
     parts = [f"[CURRENT DATE & TIME]\nRight now it is: "
-             f"{user_now().strftime('%A, %B %d, %Y — %H:%M')} (the user's local time — use it "
+             f"{user_now().strftime('%A, %B %d, %Y — %I:%M %p')} (the user's local time — use it "
              f"for every reminder and schedule)\n",
              f"[IDENTITY]\nYour name is {name}. Always refer to yourself as {name}.\n{addr}\n"]
     mem = format_memory_for_prompt(load_memory())
@@ -1330,7 +1330,7 @@ class ToolBox:
                      else next_fire(rule, now))
             if first is None or first <= now:
                 return outcome.failed("schedule", f"that time has already passed (it is "
-                                                  f"{now:%Y-%m-%d %H:%M} for the user)")
+                                                  f"{now:%Y-%m-%d %I:%M %p} for the user)")
             origin = ctx.get("origin")
             minutes = getattr(self.rt.tasks.agents().get("general"), "minutes", 15)
             saved = routines.add(name=text or task, kind="say" if text else "task", text=text or task,
@@ -1339,7 +1339,7 @@ class ToolBox:
                                  options={"chat": ctx.get("chat"), "origin": origin,
                                           "notify": "both" if origin == "desk" else "phone"})
             return outcome.done("schedule", id=saved["id"], kind="reminder" if text else "task",
-                                repeats=describe_rule(rule, now.tzinfo), first=f"{first:%Y-%m-%d %H:%M}")
+                                repeats=describe_rule(rule, now.tzinfo), first=f"{first:%Y-%m-%d %I:%M %p}")
         if action == "remove":
             sid = str(a.get("id") or "").strip()
             found = next((r for r in self.rt.scheduled()
@@ -1350,7 +1350,7 @@ class ToolBox:
         for r in self.rt.scheduled():
             nxt = datetime.fromtimestamp(r["next_ts"], now.tzinfo)
             rows.append(f"{r['id']} [{'reminder' if r['kind'] == 'say' else 'task'}] "
-                        f"{describe_rule(r['trigger']['rule'], now.tzinfo)} — next {nxt:%Y-%m-%d %H:%M} — "
+                        f"{describe_rule(r['trigger']['rule'], now.tzinfo)} — next {nxt:%Y-%m-%d %I:%M %p} — "
                         f"{r['text'][:80]}")
         return "\n".join(rows) or "Nothing scheduled."
 
@@ -1560,7 +1560,7 @@ class _Tee:
             pass
         for line in str(text).splitlines():
             if line.strip():
-                stamp = "" if re.match(r"\[\d\d:\d\d:\d\d\]", line) else f"[{time.strftime('%H:%M:%S')}] "
+                stamp = "" if re.match(r"\[\d\d:\d\d:\d\d(?: [AP]M)\]", line) else f"[{time.strftime('%I:%M:%S %p')}] "
                 self._sink.append(stamp + line)
         return len(text)
 
@@ -1584,7 +1584,7 @@ class HeadlessPlayer:
             sys.stdout = _Tee(sys.stdout, self.recent)
 
     def write_log(self, text: str) -> None:
-        _say(f"[{time.strftime('%H:%M:%S')}] {text}")
+        _say(f"[{time.strftime('%I:%M:%S %p')}] {text}")
 
 
 class TelegramFront:
@@ -2182,7 +2182,7 @@ class Runtime:
         self.routines.add(name=text, kind="say", text=text, source="snooze",
                           trigger={"type": "time", "rule": {"type": "once", "at_ts": when.timestamp()}},
                           options={"chat": last.get("chat") or chat, "origin": "snooze"})
-        label = f"{when:%H:%M}" if minutes < 1440 else f"{when:%d.%m %H:%M}"
+        label = f"{when:%I:%M %p}" if minutes < 1440 else f"{when:%d.%m %I:%M %p}"
         self.telegram.send_markup(chat, f"💤 {label} — {text[:120]}", keyboard)
         self.log(f"SYS: reminder snoozed to {label}.")
         return {"ok": True, "snoozed_to": label}
@@ -2317,7 +2317,7 @@ class Runtime:
             label, kind = r["text"][:120], "reminder" if r["kind"] == "say" else "task"
             at, n = datetime.fromtimestamp(r["next_ts"], now.tzinfo), 0
             while at is not None and at <= end and n < 6:
-                out.append({"time": f"{at:%H:%M}", "text": label, "kind": kind})
+                out.append({"time": f"{at:%I:%M %p}", "text": label, "kind": kind})
                 at, n = next_fire(r["trigger"]["rule"], at), n + 1
         return sorted(out, key=lambda x: x["time"])
 
@@ -2360,7 +2360,7 @@ class Runtime:
                   else "a thorough briefing grouped by section, up to about 25 lines")
         prompt = "\n".join(part for part in [
             "[SCHEDULED BRIEFING — the user set this up; nobody asked just now]",
-            f"Write the user's briefing for {now:%A %d %B, %H:%M} (their local time), to be read "
+            f"Write the user's briefing for {now:%A %d %B, %I:%M %p} (their local time), to be read "
             f"on their phone. Length: {length}. Language: {language} — never English just because "
             f"these instructions are.",
             "Sections, in this order, only those that have data: weather (now, min/max, rain chance, "
@@ -2500,7 +2500,7 @@ class Runtime:
                 "telegram_running": self.telegram.running(),
                 "gemini_key": bool(gemini.api_key(refresh=True)),
                 "telegram_phones": len(self.telegram.approved_chats()),
-                "user_time": f"{user_now():%H:%M}"}
+                "user_time": f"{user_now():%I:%M %p}"}
 
     def diag(self) -> dict:
         tr = self.telegram.tr
@@ -2611,7 +2611,7 @@ class Runtime:
 
         set_trim_notifier(self.log)
         serve(self, "0.0.0.0", port, cert, key)
-        self.log(f"SYS: link listening on port {port}; user time {user_now():%H:%M}.")
+        self.log(f"SYS: link listening on port {port}; user time {user_now():%I:%M %p}.")
         self.player.on_text_command = self.on_text_command
         if self.telegram.load():
             self.log(f"SYS: Telegram — {self.telegram.start()}")

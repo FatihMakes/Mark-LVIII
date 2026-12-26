@@ -636,8 +636,8 @@ def get_file_info(path: str, name: str = "") -> str:
             "Type":      "Folder" if target.is_dir() else "File",
             "Size":      _format_size(stat.st_size),
             "Location":  str(target.parent),
-            "Created":   datetime.fromtimestamp(stat.st_ctime).strftime("%Y-%m-%d %H:%M"),
-            "Modified":  datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            "Created":   datetime.fromtimestamp(stat.st_ctime).strftime("%Y-%m-%d %I:%M %p"),
+            "Modified":  datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %I:%M %p"),
             "Extension": target.suffix or "—",
         }
         return "\n".join(f"  {k}: {v}" for k, v in info.items())

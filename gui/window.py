@@ -1282,7 +1282,7 @@ class MainWindow(QMainWindow):
         return w
 
     def _tick_clock(self):
-        self._clock_lbl.setText(time.strftime("%H:%M:%S"))
+        self._clock_lbl.setText(time.strftime("%I:%M:%S %p"))
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     @staticmethod
@@ -1508,7 +1508,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 text = ""
             if r["trigger"]["type"] == "time" and r.get("next_ts") and r.get("enabled"):
-                text = f"next {_time.strftime('%a %H:%M', _time.localtime(r['next_ts']))} · {text}"
+                text = f"next {_time.strftime('%a %I:%M %p', _time.localtime(r['next_ts']))} · {text}"
             return text
 
         def order(r: dict):
@@ -1549,7 +1549,7 @@ class MainWindow(QMainWindow):
             eng, r = None, None
         if not r:
             return
-        stamp = lambda ts: _time.strftime("%Y-%m-%d %H:%M", _time.localtime(ts))  # noqa: E731
+        stamp = lambda ts: _time.strftime("%Y-%m-%d %I:%M %p", _time.localtime(ts))  # noqa: E731
         lines = [r["name"], "", f"When: {eng.describe(r)}"]
         if r["trigger"]["type"] == "time" and r.get("next_ts") and r.get("enabled"):
             lines.append(f"Next: {stamp(r['next_ts'])}")
@@ -1967,7 +1967,7 @@ class MainWindow(QMainWindow):
         # applies English rules to it (Turkish "istanbul" -> "ISTANBUL").
         label, dash, rest = str(title or "").partition(" — ")
         self._content_title_lbl.setText((label.upper() + dash + rest)[:48])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
         self._content_display.setPlainText(text)
         self._content_display.moveCursor(
             self._content_display.textCursor().MoveOperation.Start
@@ -2047,7 +2047,7 @@ class MainWindow(QMainWindow):
         title = (f"CODE AGENT — {job.get('folder', '')} · {job.get('model', '')}")[:48]
         first = self._content_title_lbl.text() != title
         self._content_title_lbl.setText(title)
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
         bar = self._content_display.verticalScrollBar()
         keep = 0 if first else bar.value()
         self._content_display.setHtml("".join(parts))
@@ -2132,7 +2132,7 @@ class MainWindow(QMainWindow):
         # dotted capital İ. Python has no locale-aware upper to reach for, and
         # imposing one language's rules on all of them is the bug, not the fix.
         self._content_title_lbl.setText((title or "Document")[:48])
-        self._content_ts_lbl.setText(_time.strftime("%H:%M:%S"))
+        self._content_ts_lbl.setText(_time.strftime("%I:%M:%S %p"))
         self._content_display.setHtml("".join(parts))
         self._content_display.moveCursor(
             self._content_display.textCursor().MoveOperation.Start)

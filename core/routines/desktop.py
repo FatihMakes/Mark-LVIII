@@ -39,12 +39,18 @@ def routines_path() -> Path:
 
 def seed_defaults(engine, brief_enabled: bool) -> None:
     """Create the built-in routines once, from the settings the app had."""
-    if engine.seeded:
-        return
-    if engine.find_builtin("briefing") is None:
+    brief = engine.find_builtin("briefing")
+    if brief is None:
         engine.add(name="Opening briefing", kind="builtin", builtin="briefing",
                    trigger={"type": "startup"}, system=True, enabled=bool(brief_enabled),
-                   options={"news": True, "news_topic": "top world news today", "extra": ""})
+                   options={"news": False, "news_topic": "top world news today", "extra": ""})
+    elif brief.get("system") and (brief.get("options") or {}).get("news") is not False:
+        # Existing installs seeded the opening briefing with news enabled.
+        # Keep the greeting routine, but do not read or display news at launch.
+        engine.update(brief["id"], options={"news": False})
+
+    if engine.seeded:
+        return
     if engine.find_builtin("checkin") is None:
         engine.add(name="Check-in", kind="builtin", builtin="checkin",
                    trigger={"type": "idle", "minutes": 15, "cooldown": 20}, system=True, quiet=True,

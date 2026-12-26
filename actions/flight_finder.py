@@ -245,7 +245,7 @@ def _format_text_report(
     if return_date:
         lines.append(f"Return    : {return_date}")
     lines += [
-        f"Searched  : {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"Searched  : {datetime.now().strftime('%Y-%m-%d %I:%M %p')}",
         f"Source    : {page_url}",
         "─" * 50,
         "",

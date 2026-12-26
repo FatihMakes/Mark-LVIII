@@ -1054,7 +1054,7 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
 
 if __name__ == "__main__":
     if "--scheduled" in sys.argv:
-        print(f"[GameUpdater] 🕐 Scheduled run at {datetime.now().strftime('%H:%M')}")
+        print(f"[GameUpdater] 🕐 Scheduled run at {datetime.now().strftime('%I:%M %p')}")
         result = game_updater({"action": "update", "platform": "both"})
         print(f"[GameUpdater] ✅ {result}")
 

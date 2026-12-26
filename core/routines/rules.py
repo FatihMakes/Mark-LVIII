@@ -99,7 +99,7 @@ def describe_rule(rule: dict, tz=None) -> str:
     days = list(rule.get("days") or ALL_DAYS)
     on = "" if days == ALL_DAYS else " on days " + ",".join(map(str, days)) + " (1=Mon)"
     if kind == "once":
-        return "once at " + datetime.fromtimestamp(float(rule["at_ts"]), tz).strftime("%Y-%m-%d %H:%M")
+        return "once at " + datetime.fromtimestamp(float(rule["at_ts"]), tz).strftime("%Y-%m-%d %I:%M %p")
     if kind == "weekly":
         return f"at {rule['time']}" + (on or " every day")
     if kind == "monthly":

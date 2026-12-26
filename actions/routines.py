@@ -25,7 +25,7 @@ def _trigger(a: dict) -> dict | None:
 def _row(eng, r: dict) -> str:
     nxt = ""
     if r["trigger"]["type"] == "time" and r.get("next_ts"):
-        nxt = " · next " + datetime.fromtimestamp(r["next_ts"]).strftime("%Y-%m-%d %H:%M")
+        nxt = " · next " + datetime.fromtimestamp(r["next_ts"]).strftime("%Y-%m-%d %I:%M %p")
     what = r["builtin"] if r["kind"] == "builtin" else r["kind"]
     text = f" · \"{r['text'][:70]}\"" if r.get("text") else ""
     return (f"{r['id']} [{'on' if r['enabled'] else 'off'}] {r['name']} ({what}) · "
@@ -62,7 +62,7 @@ def routines(parameters: dict, player=None) -> str:
                         agent=a.get("agent") or "general", minutes=a.get("minutes") or 10,
                         quiet=a.get("quiet"))
             return outcome.done("routines", id=r["id"], name=r["name"], when=eng.describe(r),
-                                next=datetime.fromtimestamp(r["next_ts"]).strftime("%Y-%m-%d %H:%M")
+                                next=datetime.fromtimestamp(r["next_ts"]).strftime("%Y-%m-%d %I:%M %p")
                                 if r.get("next_ts") else None)
 
         if action == "quiet_hours":

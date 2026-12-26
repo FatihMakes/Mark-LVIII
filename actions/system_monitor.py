@@ -5,6 +5,7 @@ Zero subprocess calls on all platforms — uses ctypes/pynvml/psutil/wmi only.
 import ctypes
 import platform
 import time
+import warnings
 
 import psutil
 
@@ -23,6 +24,13 @@ _CPU_STREAK = 3
 # ── NVML DLL cache (Windows: nvml.dll, Linux: libnvidia-ml.so.1) ─────────────
 _nvml_lib: object = None
 _nvml_ok:  object = None   # None=untested  True=works  False=unavailable
+
+
+def _import_pynvml():
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="The pynvml package is deprecated")
+        import pynvml
+    return pynvml
 
 
 def _nvml_gpu() -> float:
@@ -72,7 +80,7 @@ def _nvml_gpu() -> float:
 def _get_gpu_usage() -> float:
     # pynvml — subprocess-free, works everywhere if installed
     try:
-        import pynvml  # type: ignore
+        pynvml = _import_pynvml()
         pynvml.nvmlInit()
         h = pynvml.nvmlDeviceGetHandleByIndex(0)
         return float(pynvml.nvmlDeviceGetUtilizationRates(h).gpu)

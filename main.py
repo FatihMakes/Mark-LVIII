@@ -2249,10 +2249,9 @@ class JarvisLive:
         """
         Two-phase briefing optimized for speed:
           Phase 1 — instant greeting (no tools) → speech starts in <1s
-          Phase 2 — news pre-fetched in a background thread while Phase 1 plays,
-                    delivered as ready text (no Gemini tool-call round-trip) and
-                    shown on the UI content panel. Waits for turn_complete event
-                    instead of a fixed sleep so there is no unnecessary gap.
+          Phase 2 — optional news or extra routine instructions. News is disabled
+                    for the startup briefing and remains available only through
+                    explicit news actions and the separate news-watch routine.
         """
         memory   = load_memory()
         identity = memory.get("identity", {})
@@ -2263,13 +2262,12 @@ class JarvisLive:
 
         lang = _val("language")
         name = _val("name")
-        time_str = datetime.now().strftime("%H:%M")
+        time_str = datetime.now().strftime("%I:%M %p")
 
-        # What the briefing covers is the routine's to say (core/routines): the
-        # news and its topic, and anything the user added to it. No options is
-        # the briefing as it always was.
+        # What the briefing covers is the routine's options (core/routines):
+        # startup news is disabled unless explicitly enabled by an option.
         options   = options or {}
-        want_news = options.get("news", True) is not False
+        want_news = options.get("news", False) is True
         topic     = str(options.get("news_topic") or "").strip() or "top world news today"
         extra     = str(options.get("extra") or "").strip()
 
