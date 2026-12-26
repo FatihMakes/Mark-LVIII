@@ -218,7 +218,7 @@ class TaskTools:
             if not text:
                 return outcome.failed("notes", "add needs the text of the note")
             with path.open("a", encoding="utf-8") as fh:
-                fh.write(f"- [{time.strftime('%H:%M')}] {text}\n")
+                fh.write(f"- [{time.strftime('%I:%M %p')}] {text}\n")
             count = sum(1 for _ in path.open(encoding="utf-8"))
             return outcome.done("notes", added=True, total_notes=count)
         if not path.exists():

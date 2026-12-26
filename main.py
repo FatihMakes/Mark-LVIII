@@ -2262,7 +2262,7 @@ class JarvisLive:
 
         lang = _val("language")
         name = _val("name")
-        time_str = datetime.now().strftime("%H:%M")
+        time_str = datetime.now().strftime("%I:%M %p")
 
         # What the briefing covers is the routine's options (core/routines):
         # startup news is disabled unless explicitly enabled by an option.

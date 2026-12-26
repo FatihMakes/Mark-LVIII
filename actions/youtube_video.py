@@ -204,7 +204,7 @@ def _save_summary(content: str, video_url: str) -> str:
         f"JARVIS — YouTube Summary\n"
         f"{'─' * 50}\n"
         f"URL    : {video_url}\n"
-        f"Date   : {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+        f"Date   : {datetime.now().strftime('%Y-%m-%d %I:%M %p')}\n"
         f"{'─' * 50}\n\n"
     )
     filepath.write_text(header + content, encoding="utf-8")
